@@ -109,7 +109,7 @@ export interface AccountsSummary {
   byPaymentMethod: Record<string, { income: number; expense: number }>;
 }
 
-const API_BASE = '/api';
+const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
 
 const authHeaders = (token: string) => ({
   'Content-Type': 'application/json',
