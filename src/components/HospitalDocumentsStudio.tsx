@@ -85,6 +85,7 @@ export const HospitalDocumentsStudio: React.FC<{
 }> = ({ appointments = [], reports = [], doctors = [] }) => {
   const [activeKey, setActiveKey] = useState<DocKey>('apt');
   const [selectedAptIdx, setSelectedAptIdx] = useState<number>(0);
+  const [popupOpen, setPopupOpen] = useState(false);
   const [hospital, setHospital] = useState({
     name: 'Abraham Healthcare',
     address: 'House 24, Road 7, Dhanmondi, Dhaka-1209',
@@ -238,17 +239,36 @@ export const HospitalDocumentsStudio: React.FC<{
         .hd-idcard.k { background: #fff; color: #0F172A; padding: 14px 18px; border: 1px solid #CBD5E1; font-size: 12px; }
         .hd-th-r { display: flex; justify-content: space-between; gap: 8px; }
         .hd-th-dl { border-top: 1px dashed #222; margin: 8px 0; }
-        @page { size: A4; margin: 6mm; }
+        .hd-overlay { position: fixed; inset: 0; background: rgba(13,27,54,0.55); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 120; }
+        .hd-modal { background: #fff; border-radius: 20px; width: 100%; max-width: 860px; max-height: 94vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(13,27,54,0.35); animation: hdPop 0.22s ease-out; }
+        @keyframes hdPop { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+        .hd-mbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 14px 22px; border-bottom: 1px solid #e3e7ef; background: #fff; }
+        .hd-mbar h3 { font-size: 15px; font-weight: 700; color: #0B1B36; margin: 0; }
+        .hd-mbar p { font-size: 12px; color: #6b7690; margin: 2px 0 0; }
+        .hd-mx { width: 34px; height: 34px; border-radius: 50%; background: #f1f3f8; color: #14213d; border: 0; display: grid; place-items: center; cursor: pointer; transition: background 0.15s; flex: none; }
+        .hd-mx:hover { background: #e2e6ef; }
+        .hd-scroll { overflow: auto; background: #f3f5f9; padding: 22px 16px; flex: 1; }
+        .hd-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 18px; border-top: 1px solid #e3e7ef; background: #fff; }
+        .hd-ghost { background: transparent; color: #6b7690; font-weight: 600; font-size: 13.5px; padding: 10px 16px; border-radius: 10px; border: 0; cursor: pointer; }
+        .hd-ghost:hover { background: #f1f3f8; color: #14213d; }
+        .hd-print { display: inline-flex; align-items: center; gap: 8px; background: #0d1b36; color: #fff; font-weight: 700; font-size: 13.5px; padding: 11px 20px; border-radius: 10px; border: 0; cursor: pointer; transition: transform 0.12s, background 0.15s; }
+        .hd-print:hover { background: #16294f; }
+        .hd-print:active { transform: scale(0.97); }
+        @page { size: A4; margin: 5mm; }
         @media print {
-          html, body, #root { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+          html, body { width: 100% !important; height: 99vh !important; max-height: 99vh !important; overflow: hidden !important; background: #fff !important; margin: 0 !important; padding: 0 !important; }
           body * { visibility: hidden !important; }
+          .hd-overlay, .hd-modal, .hd-scroll { position: static !important; background: none !important; backdrop-filter: none !important; padding: 0 !important; box-shadow: none !important; max-height: none !important; overflow: visible !important; display: block !important; border-radius: 0 !important; }
+          .hd-mbar, .hd-actions { display: none !important; }
           .hd-paper, .hd-paper * { visibility: visible !important; }
           .hd-paper {
             position: fixed !important; left: 0 !important; right: 0 !important; top: 0 !important;
             margin: 0 auto !important; box-shadow: none !important;
-            min-height: 0 !important;
           }
-          .hd-paper:not(.sm):not(.th):not(.id) { width: 100% !important; max-width: none !important; min-height: 274mm !important; }
+          .hd-paper:not(.sm):not(.th):not(.id) {
+            width: 100% !important; max-width: none !important;
+            height: 98vh !important; min-height: 98vh !important; max-height: 98vh !important;
+          }
           * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         }
       `}</style>
@@ -286,12 +306,19 @@ export const HospitalDocumentsStudio: React.FC<{
           <strong style={{ fontSize: '17px', color: '#0B1B36' }}>{current.label}</strong>
           <div style={{ fontSize: '13px', color: '#64748B' }}>{current.desc}</div>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-          Print or save as PDF
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-outline" onClick={() => setPopupOpen(true)}>
+            View Popup
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+            Print or save as PDF
+          </button>
+        </div>
       </div>
 
-      <div className={`hd-paper ${current.cls || ''}`}>
+      {(() => {
+        const paperContent = (
+          <div className={`hd-paper ${current.cls || ''}`}>
         {activeKey === 'rx' && (
           <>
             <Letterhead right={<><b>{docName}</b>{docDeg}<br />Consultant, Department of {docDept}<br />BMDC Reg. No. A-48213</>} />
@@ -663,7 +690,44 @@ export const HospitalDocumentsStudio: React.FC<{
             </div>
           </>
         )}
-      </div>
+          </div>
+        );
+        return (
+          <>
+            {!popupOpen && paperContent}
+            {popupOpen && (
+              <div className="hd-overlay" onClick={(e) => { if (e.target === e.currentTarget) setPopupOpen(false); }}>
+                <div className="hd-modal" role="dialog" aria-modal="true" aria-label={current.label}>
+                  <div className="hd-mbar">
+                    <div>
+                      <h3>{current.label}</h3>
+                      <p>{P.n} · {current.desc}</p>
+                    </div>
+                    <button type="button" className="hd-mx" onClick={() => setPopupOpen(false)} aria-label="Close">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </div>
+                  <div className="hd-scroll">
+                    {paperContent}
+                  </div>
+                  <div className="hd-actions">
+                    <button type="button" className="hd-ghost" onClick={() => setPopupOpen(false)}>Close</button>
+                    <button type="button" className="hd-print" onClick={() => window.print()}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                        <rect x="6" y="14" width="12" height="8" />
+                      </svg>
+                      Print / Save as PDF
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 };

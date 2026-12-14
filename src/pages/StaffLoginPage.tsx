@@ -6,6 +6,7 @@ export const StaffLoginPage: React.FC = () => {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [activeRole, setActiveRole] = useState<'admin' | 'doctor' | 'staff' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -20,7 +21,8 @@ export const StaffLoginPage: React.FC = () => {
     setSubmitting(false);
   };
 
-  const quickFill = (demoEmail: string, demoPass: string) => {
+  const quickFill = (role: 'admin' | 'doctor' | 'staff', demoEmail: string, demoPass: string) => {
+    setActiveRole(role);
     setEmail(demoEmail);
     setPassword(demoPass);
     setError(null);
@@ -45,13 +47,28 @@ export const StaffLoginPage: React.FC = () => {
             1-Click Role Demo Credentials
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-            <button type="button" onClick={() => quickFill('admin@abraham.com', 'admin123')} className="btn btn-primary" style={{ padding: '8px', fontSize: '12px' }}>
+            <button
+              type="button"
+              onClick={() => quickFill('admin', 'admin@abraham.com', 'admin123')}
+              className={`btn ${activeRole === 'admin' ? 'btn-primary' : 'btn-ghost'}`}
+              style={{ padding: '8px', fontSize: '12px' }}
+            >
               Admin
             </button>
-            <button type="button" onClick={() => quickFill('farhan@abraham.com', 'doctor123')} className="btn btn-ghost" style={{ padding: '8px', fontSize: '12px' }}>
+            <button
+              type="button"
+              onClick={() => quickFill('doctor', 'farhan@abraham.com', 'doctor123')}
+              className={`btn ${activeRole === 'doctor' ? 'btn-primary' : 'btn-ghost'}`}
+              style={{ padding: '8px', fontSize: '12px' }}
+            >
               Doctor
             </button>
-            <button type="button" onClick={() => quickFill('staff@abraham.com', 'staff123')} className="btn btn-ghost" style={{ padding: '8px', fontSize: '12px' }}>
+            <button
+              type="button"
+              onClick={() => quickFill('staff', 'staff@abraham.com', 'staff123')}
+              className={`btn ${activeRole === 'staff' ? 'btn-primary' : 'btn-ghost'}`}
+              style={{ padding: '8px', fontSize: '12px' }}
+            >
               Staff
             </button>
           </div>

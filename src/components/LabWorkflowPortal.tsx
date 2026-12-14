@@ -246,35 +246,48 @@ export const LabWorkflowPortal: React.FC<LabWorkflowPortalProps> = ({ token, rol
       )
     );
     setViewingOrderId(activeEnterOrder.id);
-    setSubTab('reports');
-    showToast(`Report published for ${activeEnterOrder.patient}`);
+    setSelectedOrderId('');
+    setSubTab('orders');
+    showToast(`Report published for ${activeEnterOrder.patient} & sent to Patient Portal!`);
+
+    const invoiceNo = activeEnterOrder.id.replace('LAB', 'RPT');
+    const reportPayload = {
+      invoiceNo,
+      patientName: activeEnterOrder.patient,
+      patientAge: `${activeEnterOrder.age} Yrs`,
+      patientGender: activeEnterOrder.sex,
+      phone: '01700000000',
+      doctor: activeEnterOrder.doctor,
+      department: 'Pathology & Laboratory',
+      testName: testsLabel(activeEnterOrder),
+      date: new Date().toISOString().split('T')[0],
+      status: 'Completed' as const,
+      results: allParams.map((item) => {
+        const val = parsedResults[item.key];
+        const fl = getFlag(val, item.param);
+        return {
+          parameter: item.param.name,
+          value: String(val),
+          unit: item.param.unit,
+          range: rngText(item.param),
+          status: (fl.includes('High') || fl.includes('high') ? 'High' : fl.includes('Low') || fl.includes('low') ? 'Low' : 'Normal') as 'Normal' | 'High' | 'Low'
+        };
+      }),
+      summary: 'Published via Laboratory Workflow Portal.',
+      pathologist: 'Dr. Shabnam Rahman'
+    };
+
+    try {
+      const raw = localStorage.getItem('ah_booked_reports');
+      const existing = raw ? JSON.parse(raw) : [];
+      existing.unshift({ id: activeEnterOrder.id, ...reportPayload });
+      localStorage.setItem('ah_booked_reports', JSON.stringify(existing));
+    } catch {
+      // ignore storage error
+    }
 
     if (role === 'admin' || role === 'staff') {
-      await staffApi.createReport(token, {
-        invoiceNo: activeEnterOrder.id.replace('LAB', 'RPT'),
-        patientName: activeEnterOrder.patient,
-        patientAge: `${activeEnterOrder.age} Yrs`,
-        patientGender: activeEnterOrder.sex,
-        phone: '01700000000',
-        doctor: activeEnterOrder.doctor,
-        department: 'Pathology & Laboratory',
-        testName: testsLabel(activeEnterOrder),
-        date: new Date().toISOString().split('T')[0],
-        status: 'Completed',
-        results: allParams.map((item) => {
-          const val = parsedResults[item.key];
-          const fl = getFlag(val, item.param);
-          return {
-            parameter: item.param.name,
-            value: String(val),
-            unit: item.param.unit,
-            range: rngText(item.param),
-            status: fl.includes('High') || fl.includes('high') ? 'High' : fl.includes('Low') || fl.includes('low') ? 'Low' : 'Normal'
-          };
-        }),
-        summary: 'Published via Laboratory Workflow Portal.',
-        pathologist: 'Dr. Shabnam Rahman (MBBS, MD Pathology)'
-      });
+      await staffApi.createReport(token, reportPayload);
       onReportPublished?.();
     }
   };

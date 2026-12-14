@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { StaffUser } from '../services/api';
+import React, { useEffect, useMemo, useState } from 'react';
+import { resizeImageToDataUrl, staffApi, StaffUser } from '../services/api';
 
 interface DoctorProfileViewProps {
   user: StaffUser;
+  token?: string;
   onAppointmentBooked?: () => void;
 }
 
@@ -36,7 +37,46 @@ type VisitKey = keyof typeof FEES;
 
 const taka = (n: number) => `৳ ${n.toLocaleString('en-IN')}`;
 
-export const DoctorProfileView: React.FC<DoctorProfileViewProps> = ({ user, onAppointmentBooked }) => {
+export const DoctorProfileView: React.FC<DoctorProfileViewProps> = ({ user, token, onAppointmentBooked }) => {
+  const [doctorPhoto, setDoctorPhoto] = useState<string>('');
+  const [photoSaving, setPhotoSaving] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState('');
+
+  useEffect(() => {
+    staffApi.getDoctors().then((docs) => {
+      const match = docs.find((d) => d.name.toLowerCase() === user.name.toLowerCase());
+      if (match?.image && (match.image.startsWith('data:') || match.image.startsWith('http'))) {
+        setDoctorPhoto(match.image);
+      }
+    });
+  }, [user.name]);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoSaving(true);
+    setPhotoMsg('');
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 420);
+      setDoctorPhoto(dataUrl);
+      if (token) {
+        const saved = await staffApi.syncDoctorProfilePhoto(token, {
+          name: user.name,
+          dept: user.department || 'Medicine',
+          image: dataUrl
+        });
+        setPhotoMsg(saved ? 'Photo updated on website!' : 'Saved locally (backend offline)');
+      } else {
+        setPhotoMsg('Photo updated!');
+      }
+      if (onAppointmentBooked) onAppointmentBooked();
+    } catch {
+      setPhotoMsg('Could not process image.');
+    } finally {
+      setPhotoSaving(false);
+      e.target.value = '';
+    }
+  };
   const [visitType, setVisitType] = useState<VisitKey>('new');
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(() => {
     const now = new Date();
@@ -228,7 +268,35 @@ export const DoctorProfileView: React.FC<DoctorProfileViewProps> = ({ user, onAp
       {/* LEFT PROFILE CONTENT */}
       <div style={{ display: 'grid', gap: '16px' }}>
         <div className="card dprof-hero">
-          <div className="dprof-av">{initials}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', flex: 'none' }}>
+            <div className="dprof-av" style={{ overflow: 'hidden' }}>
+              {doctorPhoto ? (
+                <img src={doctorPhoto} alt={user.name} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top center' }} />
+              ) : (
+                initials
+              )}
+            </div>
+            <label
+              style={{
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 700,
+                padding: '5px 12px',
+                borderRadius: '99px',
+                background: 'var(--navy-900)',
+                color: 'var(--gold)',
+                display: 'inline-block'
+              }}
+            >
+              {photoSaving ? 'Saving...' : doctorPhoto ? 'Change Photo' : 'Upload Photo'}
+              <input type="file" accept="image/*" onChange={handlePhotoUpload} style={{ display: 'none' }} disabled={photoSaving} />
+            </label>
+            {photoMsg && (
+              <span style={{ fontSize: '11px', color: '#16A34A', fontWeight: 600, textAlign: 'center', maxWidth: '120px' }}>
+                {photoMsg}
+              </span>
+            )}
+          </div>
           <div style={{ flex: 1, minWidth: '230px' }}>
             <h2 style={{ fontSize: '24px', color: 'var(--navy-900)', margin: 0 }}>{user.name}</h2>
             <div style={{ color: 'var(--ink-soft)', margin: '3px 0 6px', fontSize: '13.5px' }}>

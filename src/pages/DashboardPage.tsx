@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import {
   staffApi,
+  resizeImageToDataUrl,
   Appointment,
   ReportItem,
   Doctor,
@@ -64,6 +65,7 @@ export const DashboardPage: React.FC = () => {
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [users, setUsers] = useState<StaffUser[]>([]);
+  const [userRoleTab, setUserRoleTab] = useState<'doctor' | 'staff' | 'patient' | 'admin'>('doctor');
   const [loading, setLoading] = useState(true);
   const [aptSearch, setAptSearch] = useState('');
   const [aptStatusFilter, setAptStatusFilter] = useState('All');
@@ -129,6 +131,10 @@ export const DashboardPage: React.FC = () => {
 
   // Modals
   const [showReportModal, setShowReportModal] = useState(false);
+  const [editingReportId, setEditingReportId] = useState<string | null>(null);
+  const [resultRows, setResultRows] = useState<ReportItem['results']>([
+    { parameter: 'Hemoglobin', value: '14.2', unit: 'g/dL', range: '13.5 - 17.5', status: 'Normal' }
+  ]);
   const [showDoctorModal, setShowDoctorModal] = useState(false);
   const [editingDoctorId, setEditingDoctorId] = useState<string | null>(null);
   const [showUserModal, setShowUserModal] = useState(false);
@@ -153,6 +159,7 @@ export const DashboardPage: React.FC = () => {
     dept: 'Cardiology',
     degrees: 'MBBS, FCPS',
     exp: '8 Yrs Exp.',
+    image: '',
     chamber: 'Room 305, 3rd Floor',
     fee: '৳ 1,500',
     timeSlot: '05:00 PM - 09:00 PM'
@@ -212,6 +219,26 @@ export const DashboardPage: React.FC = () => {
   const handleCreateReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    const validResults = resultRows.filter((r) => r.parameter.trim() && r.value.trim());
+
+    if (editingReportId) {
+      const updated = await staffApi.publishReportResults(token, editingReportId, {
+        status: 'Completed',
+        results: validResults,
+        summary: newReport.summary,
+        testName: newReport.testName
+      });
+      if (updated) {
+        setShowReportModal(false);
+        setEditingReportId(null);
+        recordAudit('Published lab test results', `${updated.patientName} (${updated.invoiceNo})`, 'Directory');
+        loadAll();
+      } else {
+        alert('Could not publish test results to database.');
+      }
+      return;
+    }
+
     const created = await staffApi.createReport(token, {
       invoiceNo: newReport.invoiceNo,
       patientName: newReport.patientName,
@@ -221,7 +248,7 @@ export const DashboardPage: React.FC = () => {
       testName: newReport.testName,
       summary: newReport.summary,
       status: 'Completed',
-      results: [
+      results: validResults.length > 0 ? validResults : [
         {
           parameter: newReport.paramName,
           value: newReport.paramVal,
@@ -274,6 +301,16 @@ export const DashboardPage: React.FC = () => {
       loadAll();
     } else {
       alert(res.error || 'Failed to create account.');
+    }
+  };
+
+  const handleDeleteUser = async (id: string, name: string) => {
+    if (!token || !confirm(`Remove account for ${name}? They will no longer be able to log in.`)) return;
+    const res = await staffApi.deleteUser(token, id);
+    if (res.success) {
+      setUsers((prev) => prev.filter((u) => u.id !== id));
+    } else {
+      alert(res.error || 'Failed to remove account.');
     }
   };
 
@@ -810,6 +847,34 @@ export const DashboardPage: React.FC = () => {
                                 )}
                                 <td>
                                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {isStaffOrAdmin && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary"
+                                        style={{ padding: '6px 10px', minHeight: '32px', fontSize: '12px' }}
+                                        onClick={() => {
+                                          setEditingReportId(r.id);
+                                          setNewReport((p) => ({
+                                            ...p,
+                                            invoiceNo: r.invoiceNo,
+                                            patientName: r.patientName,
+                                            phone: r.phone,
+                                            doctor: r.doctor,
+                                            department: r.department,
+                                            testName: r.testName,
+                                            summary: r.summary || 'All tested parameters evaluated.'
+                                          }));
+                                          setResultRows(
+                                            r.results && r.results.length > 0
+                                              ? r.results
+                                              : [{ parameter: r.testName, value: '', unit: 'mg/dL', range: 'Normal', status: 'Normal' }]
+                                          );
+                                          setShowReportModal(true);
+                                        }}
+                                      >
+                                        Write Test Result
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       className="btn btn-gold"
@@ -823,7 +888,7 @@ export const DashboardPage: React.FC = () => {
                                     </button>
                                     <button
                                       type="button"
-                                      className="btn btn-primary"
+                                      className="btn btn-outline"
                                       style={{ padding: '6px 10px', minHeight: '32px', fontSize: '12px' }}
                                       onClick={() => {
                                         setSelectedLabReport(r);
@@ -859,6 +924,7 @@ export const DashboardPage: React.FC = () => {
                             dept: 'Cardiology',
                             degrees: 'MBBS, FCPS',
                             exp: '8 Yrs Exp.',
+                            image: '',
                             chamber: 'Room 305, 3rd Floor',
                             fee: '৳ 1,500',
                             timeSlot: '05:00 PM - 09:00 PM'
@@ -904,6 +970,7 @@ export const DashboardPage: React.FC = () => {
                                         dept: d.dept || d.spec,
                                         degrees: d.degrees || '',
                                         exp: d.exp || '',
+                                        image: d.image || '',
                                         chamber: d.chamber || '',
                                         fee: d.fee || '',
                                         timeSlot: d.timeSlot || ''
@@ -967,11 +1034,45 @@ export const DashboardPage: React.FC = () => {
               )}
 
               {/* USERS (ADMIN ONLY) */}
-              {tab === 'users' && isAdmin && (
+              {tab === 'users' && isAdmin && (() => {
+                const roleTabs: { key: 'doctor' | 'staff' | 'patient' | 'admin'; label: string }[] = [
+                  { key: 'doctor', label: 'Doctors' },
+                  { key: 'staff', label: 'Staff' },
+                  { key: 'patient', label: 'Patients' },
+                  { key: 'admin', label: 'Admins' }
+                ];
+                const filteredUsers = users.filter((u) => u.role === userRoleTab);
+                return (
                 <div className="card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-                    <h3 style={{ fontSize: '18px', color: 'var(--navy-900)' }}>Hospital Staff, Doctors &amp; User Accounts ({users.length})</h3>
-                    <button onClick={() => setShowUserModal(true)} className="btn btn-gold">+ Create Staff / Doctor Account</button>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+                    <h3 style={{ fontSize: '18px', color: 'var(--navy-900)' }}>Hospital Staff, Doctors &amp; Patient Accounts ({users.length})</h3>
+                    <button
+                      onClick={() => {
+                        const presetRole: StaffRole = userRoleTab === 'staff' ? 'staff' : userRoleTab === 'admin' ? 'admin' : 'doctor';
+                        setNewUser((prev) => ({ ...prev, role: presetRole }));
+                        setShowUserModal(true);
+                      }}
+                      className="btn btn-gold"
+                    >
+                      + Create Staff / Doctor Account
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
+                    {roleTabs.map((rt) => {
+                      const count = users.filter((u) => u.role === rt.key).length;
+                      const active = userRoleTab === rt.key;
+                      return (
+                        <button
+                          key={rt.key}
+                          type="button"
+                          onClick={() => setUserRoleTab(rt.key)}
+                          className={active ? 'btn btn-primary' : 'btn btn-outline'}
+                          style={{ padding: '7px 14px', fontSize: '13px' }}
+                        >
+                          {rt.label} ({count})
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className="table-wrap">
                     <table>
@@ -980,25 +1081,55 @@ export const DashboardPage: React.FC = () => {
                           <th>Name</th>
                           <th>Email</th>
                           <th>Phone</th>
+                          <th>Password</th>
                           <th>Role</th>
                           <th>Department</th>
+                          <th style={{ textAlign: 'right' }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {users.map((u) => (
-                          <tr key={u.id}>
-                            <td><b>{u.name}</b></td>
-                            <td>{u.email}</td>
-                            <td>{u.phone}</td>
-                            <td><span className="badge" style={{ background: 'rgba(11,27,54,0.08)', color: 'var(--navy-900)', textTransform: 'uppercase' }}>{u.role}</span></td>
-                            <td>{u.department || '—'}</td>
+                        {filteredUsers.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} style={{ textAlign: 'center', color: 'var(--slate-500)', padding: '24px' }}>
+                              No {userRoleTab} accounts found.
+                            </td>
                           </tr>
-                        ))}
+                        ) : (
+                          filteredUsers.map((u) => (
+                            <tr key={u.id}>
+                              <td><b>{u.name}</b></td>
+                              <td>{u.email}</td>
+                              <td>{u.phone || '—'}</td>
+                              <td>
+                                <code style={{ background: '#F1F5F9', color: '#0F172A', padding: '3px 8px', borderRadius: '6px', fontSize: '12.5px', fontWeight: 700, letterSpacing: '0.02em' }}>
+                                  {u.plainPassword || '••••••'}
+                                </code>
+                              </td>
+                              <td><span className="badge" style={{ background: 'rgba(11,27,54,0.08)', color: 'var(--navy-900)', textTransform: 'uppercase' }}>{u.role}</span></td>
+                              <td>{u.department || '—'}</td>
+                              <td style={{ textAlign: 'right' }}>
+                                {u.id === user?.id ? (
+                                  <span style={{ fontSize: '12px', color: 'var(--slate-400)' }}>Current Session</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteUser(u.id, u.name)}
+                                    className="btn btn-outline"
+                                    style={{ padding: '5px 10px', fontSize: '12px', color: '#DC2626', borderColor: '#FCA5A5' }}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* APPROVALS CENTER (ADMIN ONLY) */}
               {tab === 'approvals' && isAdmin && (
@@ -1036,25 +1167,80 @@ export const DashboardPage: React.FC = () => {
         </main>
       </div>
 
-      {/* REPORT MODAL */}
+      {/* REPORT MODAL (WRITE TEST RESULT & PUBLISH TO DATABASE) */}
       {showReportModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(6,17,36,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 999, padding: '20px' }}>
-          <div className="card" style={{ maxWidth: '560px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
-            <h3 style={{ marginBottom: '16px', color: 'var(--navy-900)' }}>Publish New Diagnostic Report</h3>
+          <div className="card" style={{ maxWidth: '640px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h3 style={{ marginBottom: '16px', color: 'var(--navy-900)' }}>
+              {editingReportId ? 'Write Test Result & Publish Report' : 'Publish New Diagnostic Report'}
+            </h3>
             <form onSubmit={handleCreateReport} style={{ display: 'grid', gap: '12px' }}>
-              <input className="input" placeholder="Invoice No" value={newReport.invoiceNo} onChange={(e) => setNewReport({ ...newReport, invoiceNo: e.target.value })} required />
-              <input className="input" placeholder="Patient Name *" value={newReport.patientName} onChange={(e) => setNewReport({ ...newReport, patientName: e.target.value })} required />
-              <input className="input" placeholder="Patient Phone *" value={newReport.phone} onChange={(e) => setNewReport({ ...newReport, phone: e.target.value })} required />
-              <input className="input" placeholder="Test Name *" value={newReport.testName} onChange={(e) => setNewReport({ ...newReport, testName: e.target.value })} required />
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '8px' }}>
-                <input className="input" placeholder="Parameter" value={newReport.paramName} onChange={(e) => setNewReport({ ...newReport, paramName: e.target.value })} />
-                <input className="input" placeholder="Value" value={newReport.paramVal} onChange={(e) => setNewReport({ ...newReport, paramVal: e.target.value })} />
-                <input className="input" placeholder="Unit" value={newReport.paramUnit} onChange={(e) => setNewReport({ ...newReport, paramUnit: e.target.value })} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <input className="input" placeholder="Invoice / Report ID" value={newReport.invoiceNo} onChange={(e) => setNewReport({ ...newReport, invoiceNo: e.target.value })} readOnly={!!editingReportId} required />
+                <input className="input" placeholder="Patient Phone *" value={newReport.phone} onChange={(e) => setNewReport({ ...newReport, phone: e.target.value })} readOnly={!!editingReportId} required />
               </div>
-              <textarea className="input" rows={3} placeholder="Summary" value={newReport.summary} onChange={(e) => setNewReport({ ...newReport, summary: e.target.value })} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <input className="input" placeholder="Patient Name *" value={newReport.patientName} onChange={(e) => setNewReport({ ...newReport, patientName: e.target.value })} readOnly={!!editingReportId} required />
+                <input className="input" placeholder="Test Name *" value={newReport.testName} onChange={(e) => setNewReport({ ...newReport, testName: e.target.value })} required />
+              </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--navy-900)' }}>Test Parameters &amp; Results *</label>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ padding: '4px 10px', minHeight: '28px', fontSize: '12px' }}
+                    onClick={() => setResultRows((prev) => [...prev, { parameter: '', value: '', unit: '', range: '', status: 'Normal' }])}
+                  >
+                    + Add Parameter
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gap: '8px' }}>
+                  {resultRows.map((row, idx) => (
+                    <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.9fr 0.8fr 1.1fr 0.9fr', gap: '6px' }}>
+                      <input
+                        className="input"
+                        placeholder="Parameter"
+                        value={row.parameter}
+                        onChange={(e) => setResultRows((prev) => prev.map((x, i) => (i === idx ? { ...x, parameter: e.target.value } : x)))}
+                        required
+                      />
+                      <input
+                        className="input"
+                        placeholder="Value"
+                        value={row.value}
+                        onChange={(e) => setResultRows((prev) => prev.map((x, i) => (i === idx ? { ...x, value: e.target.value } : x)))}
+                        required
+                      />
+                      <input
+                        className="input"
+                        placeholder="Unit"
+                        value={row.unit}
+                        onChange={(e) => setResultRows((prev) => prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x)))}
+                      />
+                      <input
+                        className="input"
+                        placeholder="Ref. Range"
+                        value={row.range}
+                        onChange={(e) => setResultRows((prev) => prev.map((x, i) => (i === idx ? { ...x, range: e.target.value } : x)))}
+                      />
+                      <select
+                        className="input"
+                        value={row.status}
+                        onChange={(e) => setResultRows((prev) => prev.map((x, i) => (i === idx ? { ...x, status: e.target.value as 'Normal' | 'High' | 'Low' } : x)))}
+                      >
+                        <option value="Normal">Normal</option>
+                        <option value="High">High</option>
+                        <option value="Low">Low</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <textarea className="input" rows={3} placeholder="Clinical Summary / Pathologist Note" value={newReport.summary} onChange={(e) => setNewReport({ ...newReport, summary: e.target.value })} />
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '6px' }}>
-                <button type="button" onClick={() => setShowReportModal(false)} className="btn btn-ghost">Cancel</button>
-                <button type="submit" className="btn btn-primary">Publish Report</button>
+                <button type="button" onClick={() => { setShowReportModal(false); setEditingReportId(null); }} className="btn btn-ghost">Cancel</button>
+                <button type="submit" className="btn btn-primary">Publish Report to Database</button>
               </div>
             </form>
           </div>
@@ -1094,6 +1280,31 @@ export const DashboardPage: React.FC = () => {
                 <input className="input" placeholder="Consultation Fee" value={newDoctor.fee} onChange={(e) => setNewDoctor({ ...newDoctor, fee: e.target.value })} />
               </div>
               <input className="input" placeholder="Time Slot" value={newDoctor.timeSlot} onChange={(e) => setNewDoctor({ ...newDoctor, timeSlot: e.target.value })} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', border: '1px dashed var(--line)', borderRadius: '10px', background: '#F8FAFC' }}>
+                {newDoctor.image && (newDoctor.image.startsWith('data:') || newDoctor.image.startsWith('http')) ? (
+                  <img src={newDoctor.image} alt="Preview" style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--navy-900)' }} />
+                ) : (
+                  <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#E2E8F0', display: 'grid', placeItems: 'center', fontSize: '12px', color: '#64748B', fontWeight: 700 }}>
+                    Photo
+                  </div>
+                )}
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: 'var(--navy-900)', marginBottom: '4px' }}>
+                    Doctor Profile Photo (Shown on Website)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ fontSize: '12px' }}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const dataUrl = await resizeImageToDataUrl(file, 420);
+                      setNewDoctor((prev) => ({ ...prev, image: dataUrl }));
+                    }}
+                  />
+                </div>
+              </div>
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '6px' }}>
                 <button type="button" onClick={() => setShowDoctorModal(false)} className="btn btn-ghost">Cancel</button>
                 <button type="submit" className="btn btn-primary">Save Doctor</button>
@@ -1112,7 +1323,10 @@ export const DashboardPage: React.FC = () => {
               <input className="input" placeholder="Full Name *" value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} required />
               <input className="input" type="email" placeholder="Email Address *" value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} required />
               <input className="input" placeholder="Phone Number *" value={newUser.phone} onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })} required />
-              <input className="input" type="password" placeholder="Initial Password *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} required />
+              <input className="input" type="password" minLength={6} placeholder="Set Login Password (min 6 chars) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} required />
+              <div style={{ fontSize: '12px', color: 'var(--slate-500)', marginTop: '-6px' }}>
+                Doctor or Staff will use this Email &amp; Password to log in to the portal.
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <select className="input" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value as StaffRole })}>
                   <option value="doctor">Doctor</option>

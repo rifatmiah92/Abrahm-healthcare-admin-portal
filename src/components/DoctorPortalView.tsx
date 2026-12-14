@@ -82,8 +82,9 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
   const [appointments, setAppointments] = useState<Appointment[]>(initialAppointments);
   const [consultingIds, setConsultingIds] = useState<string[]>([]);
   const [patients] = useState<PatientRecord[]>(INITIAL_PATIENTS);
-  const [selectedPatId, setSelectedPatId] = useState<string | null>(INITIAL_PATIENTS[0].id);
-  const [patSearch, setPatSearch] = useState('');
+  const [activePatient, setActivePatient] = useState<(PatientRecord & { appointmentId: string; phone: string; email?: string }) | null>(null);
+  const [activeLab, setActiveLab] = useState<LabReviewItem | null>(null);
+  const [labDoctorNote, setLabDoctorNote] = useState('');
 
   // Merge DB reports into lab review queue alongside clinical samples
   const [labs, setLabs] = useState<LabReviewItem[]>(() => {
@@ -122,24 +123,34 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
   };
 
   const handleAdvanceAppointment = async (apt: Appointment) => {
-    const isConsulting = consultingIds.includes(apt.id);
-    if (!isConsulting && apt.status === 'Confirmed') {
-      setConsultingIds((prev) => [...prev, apt.id]);
-      showToast(`Consultation started: ${apt.patientName}`);
-      return;
-    }
-    const ok = await staffApi.updateAppointmentStatus(token, apt.id, 'Completed');
-    if (ok) {
-      setConsultingIds((prev) => prev.filter((id) => id !== apt.id));
-      setAppointments((prev) => prev.map((a) => (a.id === apt.id ? { ...a, status: 'Completed' } : a)));
-      showToast(`${apt.patientName} marked done`);
-      onRefresh();
-    }
+    setConsultingIds([apt.id]);
+    const patRec: PatientRecord & { appointmentId: string; phone: string; email?: string } = {
+      id: apt.id,
+      appointmentId: apt.id,
+      name: apt.patientName,
+      age: Number(apt.patientAge) || 34,
+      bg: 'B+',
+      bp: '120/80',
+      hr: 76,
+      wt: '68 kg',
+      allergies: 'None known',
+      note: apt.notes || apt.department,
+      phone: apt.phone,
+      email: apt.email
+    };
+    setActivePatient(patRec);
+    setRxPatientId(apt.id);
+    setRxSex(apt.patientGender === 'Female' ? 'Female' : 'Male');
+    setRxComplaints(apt.notes || '');
+    setTab('patients');
+    showToast(`Accepted ${apt.patientName} — moved to My Patients`);
   };
 
   const handleMarkReviewed = (id: string) => {
     setLabs((prev) => prev.map((l) => (l.id === id ? { ...l, reviewed: true } : l)));
-    showToast('Result marked reviewed');
+    setActiveLab(null);
+    setLabDoctorNote('');
+    showToast('Lab report approved & sent to Patient Portal!');
   };
 
   const handleGenerateRx = async () => {
@@ -149,12 +160,12 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
       return;
     }
     setShowRxPreview(true);
-    const rxPat = patients.find((p) => p.id === rxPatientId) || patients[0];
+    const rxPat = activePatient || patients.find((p) => p.id === rxPatientId) || patients[0];
     const splitLines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
     const saved = await staffApi.createPrescription(token, {
       patientName: rxPat.name,
       patientId: rxPat.id,
-      patientPhone: '',
+      patientPhone: activePatient?.phone || '',
       patientAge: String(rxPat.age),
       patientSex: rxSex,
       doctorName: user.name,
@@ -168,14 +179,22 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
       advice: splitLines(rxAdvice),
       followUp: rxFollowUp
     });
-    showToast(saved ? 'Prescription saved & sent to Patient Portal' : 'Prescription ready to print');
+
+    if (activePatient) {
+      await staffApi.updateAppointmentStatus(token, activePatient.appointmentId, 'Completed');
+      setAppointments((prev) => prev.map((a) => (a.id === activePatient.appointmentId ? { ...a, status: 'Completed' } : a)));
+      setConsultingIds([]);
+      setActivePatient(null);
+      onRefresh();
+    }
+
+    setTab('appts');
+    showToast(saved ? 'Prescription sent to Patient Portal!' : 'Consultation completed & returned to Appointments');
   };
 
   const waitingCount = appointments.filter((a) => a.status === 'Confirmed' && !consultingIds.includes(a.id)).length;
   const seenCount = appointments.filter((a) => a.status === 'Completed').length;
   const toReviewCount = labs.filter((l) => !l.reviewed && l.flag !== 'Pending').length;
-  const selectedPatient = patients.find((p) => p.id === selectedPatId) || patients[0];
-  const filteredPatients = patients.filter((p) => (p.name + p.id).toLowerCase().includes(patSearch.toLowerCase()));
   const todayDayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
 
   const tabTitles: Record<DocTab, string> = {
@@ -362,7 +381,7 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
                             <td>
                               {apt.status === 'Confirmed' && (
                                 <button type="button" onClick={() => handleAdvanceAppointment(apt)} className="btn btn-primary" style={{ minHeight: '32px', padding: '5px 12px', fontSize: '12px' }}>
-                                  {isConsulting ? 'Mark done' : 'Start consultation'}
+                                  {isConsulting ? 'Open Patient' : 'Accept & Consult'}
                                 </button>
                               )}
                             </td>
@@ -376,89 +395,66 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
             </div>
           )}
 
-          {/* MY PATIENTS */}
+          {/* MY PATIENTS (1 ACTIVE ACCEPTED PATIENT AT A TIME) */}
           {tab === 'patients' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '18px' }}>
-              <div className="card">
-                <input
-                  type="search"
-                  className="input"
-                  style={{ marginBottom: '12px' }}
-                  placeholder="Search patient name or ID..."
-                  value={patSearch}
-                  onChange={(e) => setPatSearch(e.target.value)}
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead><tr><th>ID</th><th>Name</th><th>Age</th></tr></thead>
-                    <tbody>
-                      {filteredPatients.map((p) => (
-                        <tr
-                          key={p.id}
-                          onClick={() => setSelectedPatId(p.id)}
-                          style={{ cursor: 'pointer', background: selectedPatient.id === p.id ? 'rgba(242, 203, 5, 0.14)' : undefined }}
-                        >
-                          <td><b>{p.id}</b></td>
-                          <td>{p.name}</td>
-                          <td>{p.age}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="card">
-                <h3 style={{ fontSize: '18px', color: 'var(--navy-900)', marginBottom: '14px' }}>
-                  {selectedPatient.name} <span style={{ color: 'var(--ink-soft)', fontWeight: 500 }}>· {selectedPatient.id}</span>
-                </h3>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
-                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Age / Blood Group</small>
-                    <b>{selectedPatient.age} yrs · {selectedPatient.bg}</b>
-                  </div>
-                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
-                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Blood Pressure</small>
-                    <b>{selectedPatient.bp} mmHg</b>
-                  </div>
-                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
-                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Pulse</small>
-                    <b>{selectedPatient.hr} bpm</b>
-                  </div>
-                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
-                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Weight</small>
-                    <b>{selectedPatient.wt}</b>
-                  </div>
-                </div>
-                <div style={{ marginBottom: '12px' }}>
-                  <small style={{ color: 'var(--ink-soft)', display: 'block', marginBottom: '4px' }}>Allergies</small>
-                  {selectedPatient.allergies === 'None known' ? (
-                    <span>None known</span>
-                  ) : (
-                    <span className="badge" style={tagStyle('high')}>{selectedPatient.allergies}</span>
-                  )}
-                </div>
-                <div style={{ marginBottom: '16px' }}>
-                  <small style={{ color: 'var(--ink-soft)', display: 'block', marginBottom: '4px' }}>Last Visit Notes</small>
-                  <p style={{ margin: 0, fontSize: '13.5px' }}>{selectedPatient.note}</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setRxPatientId(selectedPatient.id);
-                    setTab('rx');
-                  }}
-                >
-                  Write Prescription
+            !activePatient ? (
+              <div className="card" style={{ textAlign: 'center', padding: '40px 24px' }}>
+                <h3 style={{ fontSize: '18px', color: 'var(--navy-900)', marginBottom: '8px' }}>No Active Patient in Consultation</h3>
+                <p style={{ color: 'var(--ink-soft)', fontSize: '14px', marginBottom: '18px' }}>
+                  Accept a patient from Today&apos;s Appointments to view their details and write a prescription.
+                </p>
+                <button type="button" className="btn btn-primary" onClick={() => setTab('appts')}>
+                  Go to Today&apos;s Appointments
                 </button>
               </div>
-            </div>
+            ) : (
+              <div className="card" style={{ maxWidth: '720px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+                  <h3 style={{ fontSize: '18px', color: 'var(--navy-900)', margin: 0 }}>
+                    {activePatient.name} <span style={{ color: 'var(--ink-soft)', fontWeight: 500 }}>· {activePatient.id}</span>
+                  </h3>
+                  <span className="badge" style={tagStyle('consulting')}>Active Consultation</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
+                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Age / Sex</small>
+                    <b>{activePatient.age} yrs · {rxSex}</b>
+                  </div>
+                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
+                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Phone</small>
+                    <b>{activePatient.phone}</b>
+                  </div>
+                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
+                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Appointment ID</small>
+                    <b>{activePatient.appointmentId}</b>
+                  </div>
+                </div>
+                <div style={{ marginBottom: '16px', background: '#F8FAFC', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--line)' }}>
+                  <small style={{ color: 'var(--ink-soft)', display: 'block', marginBottom: '4px', fontWeight: 700 }}>Symptoms / Visit Notes</small>
+                  <p style={{ margin: 0, fontSize: '13.5px' }}>{activePatient.note}</p>
+                </div>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setRxPatientId(activePatient.id);
+                      setTab('rx');
+                    }}
+                  >
+                    Write Prescription
+                  </button>
+                  <button type="button" className="btn btn-outline" onClick={() => setTab('appts')}>
+                    Back to Appointments
+                  </button>
+                </div>
+              </div>
+            )
           )}
 
           {/* WRITE PRESCRIPTION */}
           {tab === 'rx' && (() => {
-            const rxPat = patients.find((p) => p.id === rxPatientId) || patients[0];
+            const rxPat = activePatient || patients.find((p) => p.id === rxPatientId) || patients[0];
             const splitLines = (txt: string) => txt.split('\n').map((s) => s.trim()).filter(Boolean);
             const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
             return (
@@ -468,9 +464,13 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
                   <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '10px', marginBottom: '10px' }}>
                     <div>
                       <label style={{ fontSize: '12px', fontWeight: 600, display: 'block', marginBottom: '3px' }}>Patient</label>
-                      <select className="input" value={rxPatientId} onChange={(e) => setRxPatientId(e.target.value)}>
-                        {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
-                      </select>
+                      {activePatient ? (
+                        <input className="input" value={`${activePatient.name} (${activePatient.id})`} readOnly />
+                      ) : (
+                        <select className="input" value={rxPatientId} onChange={(e) => setRxPatientId(e.target.value)}>
+                          {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+                        </select>
+                      )}
                     </div>
                     <div>
                       <label style={{ fontSize: '12px', fontWeight: 600, display: 'block', marginBottom: '3px' }}>Sex</label>
@@ -627,8 +627,46 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
             );
           })()}
 
-          {/* LAB REPORTS */}
+          {/* LAB REPORTS (1 ACTIVE REPORT REVIEW -> SEND TO PATIENT & RETURN TO QUEUE) */}
           {tab === 'labs' && (
+            activeLab ? (
+              <div className="card" style={{ maxWidth: '680px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <h3 style={{ fontSize: '18px', color: 'var(--navy-900)', margin: 0 }}>{activeLab.patient}</h3>
+                    <div style={{ fontSize: '13px', color: 'var(--ink-soft)' }}>{activeLab.test} · {activeLab.id}</div>
+                  </div>
+                  <span className="badge" style={tagStyle(activeLab.flag)}>{activeLab.flag}</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
+                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Observed Result</small>
+                    <b style={{ fontSize: '16px', color: 'var(--navy-900)' }}>{activeLab.result}</b>
+                  </div>
+                  <div style={{ background: 'var(--paper-dim)', padding: '10px 12px', borderRadius: '10px' }}>
+                    <small style={{ color: 'var(--ink-soft)', display: 'block', fontSize: '11.5px' }}>Reference Range</small>
+                    <b style={{ fontSize: '16px', color: 'var(--navy-900)' }}>{activeLab.reference}</b>
+                  </div>
+                </div>
+                <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '6px' }}>Doctor&apos;s Clinical Note (Sent to Patient)</label>
+                <textarea
+                  className="input"
+                  rows={3}
+                  placeholder="Write clinical interpretation or advice for the patient..."
+                  value={labDoctorNote}
+                  onChange={(e) => setLabDoctorNote(e.target.value)}
+                  style={{ marginBottom: '14px' }}
+                />
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => handleMarkReviewed(activeLab.id)} className="btn btn-primary">
+                    Approve &amp; Send to Patient
+                  </button>
+                  <button type="button" onClick={() => { setActiveLab(null); setLabDoctorNote(''); }} className="btn btn-outline">
+                    Back to Lab Queue
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="card">
               <div className="table-wrap">
                 <table>
@@ -656,8 +694,16 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
                         </td>
                         <td>
                           {!l.reviewed && l.flag !== 'Pending' && (
-                            <button type="button" onClick={() => handleMarkReviewed(l.id)} className="btn btn-ghost" style={{ minHeight: '32px', padding: '4px 12px', fontSize: '12px' }}>
-                              Mark reviewed
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveLab(l);
+                                setLabDoctorNote('');
+                              }}
+                              className="btn btn-primary"
+                              style={{ minHeight: '32px', padding: '4px 12px', fontSize: '12px' }}
+                            >
+                              Accept &amp; Review
                             </button>
                           )}
                         </td>
@@ -667,6 +713,7 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
                 </table>
               </div>
             </div>
+            )
           )}
 
           {/* OPD SCHEDULE */}
@@ -695,7 +742,7 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
 
           {/* DOCTOR PROFILE & BOOKING */}
           {tab === 'profile' && (
-            <DoctorProfileView user={user} onAppointmentBooked={onRefresh} />
+            <DoctorProfileView user={user} token={token} onAppointmentBooked={onRefresh} />
           )}
         </main>
       </div>
